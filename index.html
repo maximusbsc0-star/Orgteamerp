@@ -72,6 +72,8 @@ th,td{border:1px solid #e2e8f0;padding:8px;text-align:left}th{background:#f8fafc
 <div id="alertBox"></div>
 <nav id="nav"></nav>
 
+<div id="t-pg" class="tab hidden"><div class="card" id="pgBox"></div></div>
+
 <!-- Activities (student upload) -->
 <div id="t-act" class="tab">
 <div class="card hidden" id="sumCard"></div>
@@ -327,9 +329,19 @@ async function enter(user){
   }catch(e){auth.signOut();$("loginMessage").textContent="This account is not in the member list. Ask the Founder."}
 }
 if(auth)auth.onAuthStateChanged(u=>{if(u&&!me)enter(u)});
+let stops=[];
+const fail=e=>alert("Could not save or load: "+(e.code||e.message));
+function setAtt(d,n,v){cloud.collection("attendance").doc(d).set({[n]:v===null?firebase.firestore.FieldValue.delete():v},{merge:true}).catch(fail)}
+function redraw(){if(!me)return;renderAttendance();renderNotices();renderSummary();renderRewards();refreshBell(false)}
+function listen(){
+  stops.forEach(f=>f());db.attendance={};db.notices=[];
+  stops=[cloud.collection("attendance").onSnapshot(s=>{const a={};s.forEach(d=>{if(Object.keys(d.data()).length)a[d.id]=d.data()});db.attendance=a;save();redraw()},fail),
+    cloud.collection("notices").onSnapshot(s=>{const l=[];s.forEach(d=>l.push(d.data()));db.notices=l.sort((a,b)=>b.id-a.id);save();redraw()},fail),
+    cloud.collection("pages").onSnapshot(s=>{pages=[];s.forEach(d=>pages.push(Object.assign({id:d.id},d.data())));pages.sort((a,b)=>a.ts-b.ts);if(me){buildNav();if(!$("pgTitle")||me.role!=="leader")renderPage()}},fail)];
+}
 function start(u){
   $("loginMessage").textContent="";
-  me=u;logSession("in");playDoors();$("loginPage").classList.add("hidden");$("app").classList.remove("hidden");$("bell").classList.remove("hidden");
+  me=u;listen();logSession("in");playDoors();$("loginPage").classList.add("hidden");$("app").classList.remove("hidden");$("bell").classList.remove("hidden");
   $("welcome").textContent=(me.role==="leader"?"👨‍💼 Team Founder: ":"🎓 Welcome, ")+me.name+((db.roles||{})[me.name]?" ("+db.roles[me.name]+")":"");
   ["uploadCard"].forEach(i=>$(i).classList.toggle("hidden",me.role==="leader"));
   $("markCard").classList.toggle("hidden",me.role==="leader");
@@ -337,19 +349,43 @@ function start(u){
   $("fineForm").classList.toggle("hidden",me.role!=="leader");
   $("fWho").innerHTML=NAMES.map(n=>`<option>${n}</option>`).join("");
   ["aDate","cDate","fDate","attDate"].forEach(i=>$(i).value=today());
-  $("nav").innerHTML=[["act","📸 Activities"],["att","🔔 Attendance"],["cmp","⚖️ Complaints"],["fin","📦 F Control"],["gal","🖼️ Gallery"],["ann","📢 Notices"],["rew","🏆 Rewards"],["evt","🎉 Events"],["fbk","📝 Feedback"],["set","⚙️ Settings"]].concat(me.role==="leader"?[["mem","👥 Members"],["srch","🔍 Search"],["pnl","🔒 Panel"]]:[])
-    .map(t=>`<button id="n-${t[0]}" onclick="showTab('${t[0]}')">${t[1]}</button>`).join("");
+  tab="act";pageId="";buildNav();
   showTab(me.role==="student"&&!marked()?"att":"act");
   refreshBell(true);
 }
+/* Founder's own pages, shared with every member */
+let pages=[],pageId="";
+function buildNav(){
+  const L=me.role==="leader";
+  const list=[["act","📸 Activities"],["att","🔔 Attendance"],["cmp","⚖️ Complaints"],["fin","📦 F Control"],["gal","🖼️ Gallery"],["ann","📢 Notices"],["rew","🏆 Rewards"],["evt","🎉 Events"],["fbk","📝 Feedback"],["set","⚙️ Settings"]].concat(L?[["mem","👥 Members"],["srch","🔍 Search"],["pnl","🔒 Panel"]]:[]);
+  $("nav").innerHTML=list.map(t=>`<button id="n-${t[0]}" class="${tab===t[0]?"on":""}" onclick="showTab('${t[0]}')">${t[1]}</button>`).join("")
+    +pages.map(p=>`<button class="${tab==="pg"&&pageId===p.id?"on":""}" onclick="openPage('${p.id}')">📄 ${esc(p.title)}</button>`).join("")
+    +(L?`<button class="${tab==="pg"&&!pageId?"on":""}" onclick="openPage('')">➕ New Page</button>`:"");
+}
+function openPage(id){pageId=id;showTab("pg");buildNav();renderPage()}
+function renderPage(){
+  if(!me||tab!=="pg")return;
+  const L=me.role==="leader",p=pages.find(x=>x.id===pageId),box=$("pgBox");
+  if(!p){pageId="";box.innerHTML=L?`<h3>➕ New Page</h3><input id="pgTitle" placeholder="Page name"><textarea id="pgText" rows="6" placeholder="Write here"></textarea><button onclick="savePage()">Add Page</button>`:"<p>This page was removed.</p>";return}
+  box.innerHTML=L?`<h3>✏️ Edit Page</h3><input id="pgTitle" value="${esc(p.title)}"><textarea id="pgText" rows="8">${esc(p.text)}</textarea><button onclick="savePage()">Save</button><button class="reject" onclick="delPage()">🗑️ Delete Page</button>`
+    :`<h3>📄 ${esc(p.title)}</h3><p style="white-space:pre-wrap">${esc(p.text)}</p>`;
+}
+function savePage(){
+  if(me.role!=="leader")return;const t=$("pgTitle").value.trim(),x=$("pgText").value;
+  if(!t){alert("Enter the page name.");return}
+  const col=cloud.collection("pages"),ref=pageId?col.doc(pageId):col.doc(),old=pages.find(p=>p.id===pageId);
+  pageId=ref.id;
+  ref.set({title:t,text:x,ts:old?old.ts:Date.now()}).then(()=>alert("Saved ✅")).catch(fail);
+}
+function delPage(){if(me.role!=="leader"||!pageId)return;const id=pageId;pageId="";cloud.collection("pages").doc(id).delete().catch(fail)}
 function playDoors(){
  const d=$("doors"),im=$("loginPage").querySelector("img");
  if(im)d.querySelector("img").src=im.src;
  window.scrollTo(0,0);d.className="on";
  setTimeout(()=>d.classList.add("open"),700);
  setTimeout(()=>{d.className=""},1800)}
-function logout(){logSession("out");me=null;auth.signOut();$("app").classList.add("hidden");$("bell").classList.add("hidden");$("loginPage").classList.remove("hidden");$("username").value="";$("password").value="";$("loginMessage").textContent=""}
-function showTab(t){tab=t;if(t==="ann"&&me.role!=="leader"){db.seen=db.seen||{};db.seen[me.name]=Date.now();save()}document.querySelectorAll(".tab").forEach(e=>e.classList.add("hidden"));$("t-"+t).classList.remove("hidden");
+function logout(){stops.forEach(f=>f());stops=[];pages=[];pageId="";logSession("out");me=null;auth.signOut();$("app").classList.add("hidden");$("bell").classList.add("hidden");$("loginPage").classList.remove("hidden");$("username").value="";$("password").value="";$("loginMessage").textContent=""}
+function showTab(t){tab=t;if(t!=="pg")pageId="";if(t==="ann"&&me.role!=="leader"){db.seen=db.seen||{};db.seen[me.name]=Date.now();save()}document.querySelectorAll(".tab").forEach(e=>e.classList.add("hidden"));$("t-"+t).classList.remove("hidden");
   document.querySelectorAll("nav button").forEach(b=>b.classList.toggle("on",b.id==="n-"+t));renderAll()}
 function renderAll(){renderActs();renderAttendance();renderComplaints();renderFines();renderGallery();renderMembers();renderTitles();renderSearch();renderAvatar();renderRewards();renderEvents();renderFeedback();renderPanel();renderNotices();renderSummary();refreshBell(false)}
 
@@ -396,7 +432,7 @@ function saveFb(id){if(me.role!=="leader")return;const a=db.activities.find(x=>x
 /* Attendance */
 function markAttendance(){
   if(me.role!=="student"||marked())return;
-  const d=today();db.attendance[d]=db.attendance[d]||{};db.attendance[d][me.name]=new Date().toLocaleTimeString();save();renderAll();
+  setAtt(today(),me.name,new Date().toLocaleTimeString());
 }
 function renderAttendance(){
   if(!me)return;const L=me.role==="leader";
@@ -496,11 +532,11 @@ async function delMember(n){
  catch(e){$("mMsg").textContent="⚠️ Could not remove: "+(e.code||e.message)}}
 
 /* Founder tools: attendance override, CSV export, notices */
-function toggleAtt(n){if(me.role!=="leader")return;const d=$("attDate").value||today();db.attendance[d]=db.attendance[d]||{};if(db.attendance[d][n])delete db.attendance[d][n];else db.attendance[d][n]="Marked by leader";save();renderAll()}
+function toggleAtt(n){if(me.role!=="leader")return;const d=$("attDate").value||today();setAtt(d,n,(db.attendance[d]||{})[n]?null:"Marked by Founder")}
 function exportCSV(){if(me.role!=="leader")return;const ds=Object.keys(db.attendance).sort();const c="Member,"+ds.join(",")+"\n"+NAMES.map(n=>n+","+ds.map(d=>db.attendance[d][n]?"P":"A").join(",")).join("\n");const a=document.createElement("a");a.href=URL.createObjectURL(new Blob([c],{type:"text/csv"}));a.download="attendance.csv";a.click()}
 function renderNotices(){if(!me)return;const L=me.role==="leader";$("annForm").classList.toggle("hidden",!L);const l=db.notices||[];$("annList").innerHTML=!l.length?"<p>No notices yet.</p>":l.map(x=>`<div class="item"><small>${esc(x.date)}</small><p>${esc(x.text)}</p>${L?`<button class="reject" data-i="${x.id}" onclick="delNotice(this.dataset.i)">Delete</button>`:""}</div>`).join("")}
-function addNotice(){if(me.role!=="leader")return;const t=$("nText").value.trim();if(!t)return;db.notices=db.notices||[];db.notices.unshift({id:Date.now()+"",text:t,date:today()});save();$("nText").value="";renderNotices()}
-function delNotice(id){if(me.role!=="leader")return;db.notices=(db.notices||[]).filter(x=>x.id!==id);save();renderNotices()}
+function addNotice(){if(me.role!=="leader")return;const t=$("nText").value.trim();if(!t)return;const id=Date.now()+"";cloud.collection("notices").doc(id).set({id,text:t,date:today()}).then(()=>{$("nText").value=""}).catch(fail)}
+function delNotice(id){if(me.role!=="leader")return;cloud.collection("notices").doc(id).delete().catch(fail)}
 
 /* Summary, password change, backup */
 function renderSummary(){
@@ -690,7 +726,7 @@ function renderFeedback(){
  $("fbList").innerHTML=!l.length?"<p>No feedback yet.</p>":l.slice().reverse().map(f=>`<div class="item"><b>${esc(f.by)}</b> • <small>${esc(f.date)}</small><p>${esc(f.text)}</p><button class="reject" onclick="delFb('${f.id}')">🗑️ Delete</button></div>`).join("")}
 
 /* Founder control panel */
-const CL={att:["Attendance",()=>{db.attendance={}}],act:["Activities",()=>{db.activities=[]}],cmp:["Complaints",()=>{db.complaints=[]}],fb:["Feedback",()=>{db.feedback=[]}],gal:["Gallery photos",()=>{photos=[];db.photos=[]}],log:["Visit log",()=>{SS.length=0;saveSS()}]};
+const CL={att:["Attendance",()=>{Object.keys(db.attendance).forEach(d=>cloud.collection("attendance").doc(d).delete().catch(fail))}],act:["Activities",()=>{db.activities=[]}],cmp:["Complaints",()=>{db.complaints=[]}],fb:["Feedback",()=>{db.feedback=[]}],gal:["Gallery photos",()=>{photos=[];db.photos=[]}],log:["Visit log",()=>{SS.length=0;saveSS()}]};
 function clearData(k,b){
  if(me.role!=="leader")return;
  if(!b.dataset.a){b.dataset.a=1;b.textContent="⚠️ Tap again to clear";setTimeout(()=>{delete b.dataset.a;b.textContent="🗑️ Clear "+CL[k][0]},4000);return}
