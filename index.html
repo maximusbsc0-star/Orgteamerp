@@ -763,5 +763,89 @@ function saveProfile(){
  shrinkSq(f,url=>{db.profiles=db.profiles||{};db.profiles[me.name]=url;save();$("pfCam").value=$("pfFile").value="";$("pfMsg").textContent="✅ Profile photo saved.";renderAll()},m=>{$("pfMsg").textContent="⚠️ "+m})}
 function removeProfile(){if(db.profiles)delete db.profiles[me.name];save();$("pfMsg").textContent="Photo removed.";renderAll()}
 </script>
+<script>
+/* Leave, voice complaints, alerts, birthday/events voice, passwords, Google search */
+(()=>{
+const col=n=>cloud.collection(n), boss=()=>me&&me.role==="leader", uid=()=>auth.currentUser.uid;
+let leaves=[],voices={},voice="",rec=null,typed="",pw={},greeted=false,got={};
+let ac=null;
+addEventListener("pointerdown",()=>{try{ac=ac||new(window.AudioContext||window.webkitAudioContext)();ac.resume()}catch(e){}});
+function ding(){try{[880,1175,1568].forEach((f,i)=>{const o=ac.createOscillator(),g=ac.createGain(),t=ac.currentTime+i*.18;o.frequency.value=f;g.gain.setValueAtTime(.4,t);g.gain.exponentialRampToValueAtTime(.001,t+.5);o.connect(g);g.connect(ac.destination);o.start(t);o.stop(t+.5)})}catch(e){}
+ if(navigator.vibrate)navigator.vibrate([300,100,300,100,500])}
+function say(t){try{const u=new SpeechSynthesisUtterance(t);u.lang=/[\u0B80-\u0BFF]/.test(t)?"ta-IN":"en-IN";speechSynthesis.speak(u)}catch(e){}}
+function popup(text,btn,fn){const d=document.createElement("div");d.style.cssText="position:fixed;inset:0;z-index:10000;background:#0b2545ee;display:flex;align-items:center;justify-content:center;padding:24px";
+ d.innerHTML=`<div class="card" style="max-width:420px;width:100%;text-align:center"><h2 style="white-space:pre-line">${esc(text)}</h2><button>${btn}</button></div>`;
+ d.querySelector("button").onclick=()=>{d.remove();fn&&fn()};document.body.appendChild(d)}
+const alertTo=(to,text)=>col("alerts").add({to,text,ts:Date.now()}).catch(fail);
+
+/* page pieces */
+$("app").querySelector("nav").insertAdjacentHTML("beforebegin",`<div class="card" style="display:flex;gap:6px;padding:10px"><input id="gq" placeholder="Search Google"><button id="gb" style="width:auto">Search</button></div>`);
+$("gb").onclick=()=>{const q=$("gq").value.trim();if(q)open("https://www.google.com/search?q="+encodeURIComponent(q),"_blank","noopener")};
+$("app").insertAdjacentHTML("beforeend",`<div id="t-lv" class="tab hidden"><div class="card" id="lvForm"><h3>Leave request</h3><label>From</label><input type="date" id="lvFrom"><label>To</label><input type="date" id="lvTo"><textarea id="lvWhy" placeholder="Reason"></textarea><button id="lvSend">Send request</button></div><div class="card"><h3>Leave requests</h3><div id="lvList"></div></div></div>`);
+$("cText").insertAdjacentHTML("afterend",`<button id="recBtn" class="logout">🎤 Record voice</button><audio id="recPlay" controls class="hidden" style="width:100%"></audio>`);
+$("loginMessage").insertAdjacentHTML("afterend",`<small>Members: the Founder can see your password. Do not reuse a password from another app.</small>`);
+
+const oBuild=buildNav;buildNav=function(){oBuild();$("nav").insertAdjacentHTML("beforeend",`<button id="n-lv" class="${tab==="lv"?"on":""}" onclick="showTab('lv')">🗓️ Leave</button>`)};
+
+/* leave */
+$("lvSend").onclick=()=>{const from=$("lvFrom").value,to=$("lvTo").value,why=$("lvWhy").value.trim();
+ if(!from||!to||to<from||!why){alert("Enter correct dates and a reason.");return}
+ col("leaves").add({uid:uid(),by:me.name,from,to,why,status:"Pending",note:"",ts:Date.now()}).then(()=>{$("lvWhy").value="";alertTo("founder",me.name+" sent a leave request")}).catch(fail)};
+function drawLeave(){$("lvForm").classList.toggle("hidden",boss());
+ $("lvList").innerHTML=leaves.map(l=>`<div class="item"><b>${esc(l.by)}</b><br>${esc(l.from)} to ${esc(l.to)}<p>${esc(l.why)}</p><b>${esc(l.status)}</b>${l.note?`<p>Founder note: ${esc(l.note)}</p>`:""}${boss()?`<input id="ln-${l.id}" placeholder="Note" value="${esc(l.note)}"><button class="done" data-id="${l.id}" data-s="Accepted">Accept</button><button class="reject" data-id="${l.id}" data-s="Rejected">Reject</button>`:""}</div>`).join("")||"<p>No requests yet.</p>"}
+$("lvList").onclick=e=>{const {id,s}=e.target.dataset;if(!id||!boss())return;const l=leaves.find(x=>x.id===id);
+ col("leaves").doc(id).update({status:s,note:$("ln-"+id).value.trim()}).then(()=>alertTo(l.uid,"Your leave request was "+s)).catch(fail)};
+
+/* voice complaints */
+$("recBtn").onclick=async()=>{if(rec){rec.stop();return}
+ try{const st=await navigator.mediaDevices.getUserMedia({audio:true}),parts=[];rec=new MediaRecorder(st,{audioBitsPerSecond:24000});
+  rec.ondataavailable=e=>parts.push(e.data);
+  rec.onstop=()=>{st.getTracks().forEach(t=>t.stop());const r=new FileReader();r.onload=()=>{voice=r.result;$("recPlay").src=voice;$("recPlay").classList.remove("hidden")};r.readAsDataURL(new Blob(parts,{type:rec.mimeType}));rec=null;$("recBtn").textContent="🎤 Record again"};
+  rec.start();const cur=rec;$("recBtn").textContent="⏹️ Stop (max 60 sec)";setTimeout(()=>{if(cur.state==="recording")cur.stop()},60000)}
+ catch(e){alert("Allow the microphone to record.")}};
+submitComplaint=function(){const text=$("cText").value.trim(),date=$("cDate").value;
+ if(!date||(!text&&!voice)){alert("Enter the date, and type or record the complaint.");return}
+ col("cases").add({by:me.name,date,text:text||"Voice message",voice,status:"Open",note:"",ts:Date.now()}).then(()=>{voice="";$("cText").value="";$("recPlay").classList.add("hidden");$("cMsg").textContent="✅ Complaint sent to the Founder.";alertTo("founder",me.name+" sent a complaint")}).catch(fail)};
+delComplaint=id=>{if(boss()&&confirm("Delete this complaint?"))col("cases").doc(id).delete().catch(fail)};
+resolveC=id=>{if(boss())col("cases").doc(id).update({status:"Resolved",note:$("cn-"+id).value.trim()}).catch(fail)};
+CL.cmp[1]=()=>db.complaints.forEach(c=>col("cases").doc(c.id).delete().catch(fail));
+const oCmp=renderComplaints;renderComplaints=function(){oCmp();if(!boss())return;
+ [...$("cmpList").querySelectorAll("tr")].slice(1).forEach((tr,i)=>{const v=voices[(db.complaints[i]||{}).id];if(v)tr.cells[2].insertAdjacentHTML("afterbegin",`<audio controls src="${v}" style="max-width:220px"></audio><br>`)})};
+
+/* founder / member action alerts */
+const oMark=markAttendance;markAttendance=function(){if(me.role!=="student"||marked())return;oMark();alertTo("founder",me.name+" marked attendance")};
+const oAct=submitActivity;submitActivity=function(){const ok=$("aTitle").value.trim()&&$("aDesc").value.trim();oAct();if(ok)alertTo("founder",me.name+" submitted an activity")};
+const oNote=addNotice;addNotice=function(){const t=$("nText").value.trim();oNote();if(boss()&&t)alertTo("members","New notice from the Founder. "+t)};
+
+/* shared birthdays and events */
+const push=(doc,data)=>col("shared").doc(doc).set(data).catch(fail);
+const oB=setBday;setBday=function(){oB();push("bdays",{all:db.bdays||{}})};
+const oA=addEvent;addEvent=function(){oA();push("events",{all:db.events||[]})};
+const oD=delEvent;delEvent=function(id){oD(id);push("events",{all:db.events||[]})};
+function greet(){if(greeted||!got.bdays||!got.events)return;
+ const msg=bdToday().map(n=>"Happy birthday "+n.replace(/^MS\s+/i,"")+"!").concat((db.events||[]).filter(e=>e.date===today()).map(e=>"Today's event: "+e.title+". "+(e.note||"")));
+ if(!msg.length)return;greeted=true;popup("🎉\n"+msg.join("\n"),"🔊 Tap to hear",()=>{ding();say(msg.join(" "))})}
+
+/* passwords */
+const oLogin=login;login=function(){typed=$("password").value;oLogin()};
+changePw=function(){const o=$("pOld").value,n=$("pNew").value.trim(),u=auth.currentUser,m=t=>$("pMsg").textContent=t;
+ if(n.length<6){m("New password must be at least 6 characters.");return}
+ u.reauthenticateWithCredential(firebase.auth.EmailAuthProvider.credential(u.email,o)).then(()=>u.updatePassword(n)).then(()=>{if(!boss())col("secrets").doc(u.uid).set({password:n}).catch(fail);$("pOld").value=$("pNew").value="";m("✅ Password changed.")}).catch(()=>m("Check the current password."))};
+const oAdd=addMember;addMember=async function(){const n=$("mName").value.trim(),p=$("mPass").value.trim();await oAdd();if(boss()&&ids[n]&&$("mMsg").textContent.startsWith("✅"))col("secrets").doc(ids[n]).set({password:p}).catch(fail)};
+const oMem=renderMembers;renderMembers=function(){oMem();if(!boss())return;
+ $("memList").querySelectorAll("b[data-n]").forEach(b=>{const p=pw[ids[b.dataset.n]],btn=document.createElement("button");btn.textContent="👁️ Password";btn.onclick=()=>btn.textContent=p||"Not saved yet";b.parentNode.appendChild(btn)})};
+
+/* start listening after login */
+const oStart=start;start=function(u){oStart(u);greeted=false;got={};leaves=[];db.complaints=[];
+ const watch=(q,f)=>stops.push(q.onSnapshot(f,fail)),list=s=>s.docs.map(d=>Object.assign({id:d.id},d.data())).sort((a,b)=>b.ts-a.ts);
+ if(!boss()&&typed)col("secrets").doc(uid()).set({password:typed}).catch(fail);typed="";
+ watch(boss()?col("leaves"):col("leaves").where("uid","==",uid()),s=>{leaves=list(s);drawLeave()});
+ if(boss()){watch(col("cases"),s=>{voices={};db.complaints=list(s).map(({voice,...c})=>{voices[c.id]=voice;return c});save();renderComplaints();renderSummary();refreshBell(false)});
+  watch(col("secrets"),s=>{pw={};s.forEach(d=>pw[d.id]=d.data().password);renderMembers()})}
+ ["bdays","events"].forEach(k=>watch(col("shared").doc(k),d=>{if(d.exists)db[k]=d.data().all;got[k]=1;save();renderEvents();renderSummary();greet()}));
+ let first=true;watch(col("alerts").where("to","in",boss()?["founder"]:["members",uid()]),s=>{if(!first)s.docChanges().forEach(c=>{if(c.type==="added"){const t=c.doc.data().text;ding();say(t);popup(t,"OK")}});first=false});
+};
+})();
+</script>
 </body>
 </html>
